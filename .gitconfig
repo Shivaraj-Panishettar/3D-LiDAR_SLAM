@@ -1,0 +1,33 @@
+# .gitconfig (project-level)
+
+[core]
+  ignoreCase = false
+  fileMode = true
+  preloadindex = true
+
+[branch]
+  autosetuprebase = always
+
+[pull]
+  rebase = true
+
+[push]
+  default = current
+
+[credential]
+  helper = cache --timeout=3600
+
+[log]
+  decorate = short
+
+[alias]
+  st = status
+  co = checkout
+  ci = commit
+  br = branch
+  amend = commit --amend --no-edit
+  force-push = push --force-with-lease
+  
+[precommit]
+  # Enforce code style + static analysis
+  hook = ./scripts/pre-commit.sh

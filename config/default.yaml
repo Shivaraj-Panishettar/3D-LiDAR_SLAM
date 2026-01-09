@@ -1,0 +1,135 @@
+slam:
+  mode: "realtime"
+  input_rate_hz: 10
+  output_rate_hz: 50
+  keyframe_distance_m: 2.0
+  keyframe_rotation_rad: 0.2
+
+sensor:
+  lidar:
+    type: "velodyne"
+    topic: "/lidar_points"
+    beam_count: 64
+    frequency_hz: 10
+  
+  imu:
+    type: "generic"
+    topic: "/imu_data"
+    frequency_hz: 200
+    
+  gnss:
+    type: "ublox"
+    topic: "/gnss_fix"
+    frequency_hz: 10
+    gps_denied_timeout_sec: 300
+
+preprocessing:
+  voxel_size_offline_m: 0.1
+  voxel_size_realtime_m: 0.5
+  
+  outlier_removal:
+    enabled: true
+    radius_m: 0.2
+    min_neighbors: 5
+  
+  temporal_consistency:
+    enabled: true
+    window_frames: 3
+  
+  confidence_scoring:
+    enabled: true
+    dynamic_threshold: 0.6
+
+gaussian_map:
+  tile_size_pixels: 16
+  max_gaussians_realtime: 50000
+  max_gaussians_offline: 500000
+  
+  densification:
+    enabled: true
+    gradient_threshold: 0.0001
+  
+  pruning:
+    opacity_threshold: 0.01
+    contribution_threshold_realtime: 0.001
+    contribution_threshold_offline: 0.0001
+
+optimization:
+  frontend_optimizer: "adam"
+  learning_rate_frontend: 0.001
+  iterations_per_frame: 50
+  backend_optimizer: "gauss_newton"
+  iterations_per_loop: 100
+  
+  loss_weights:
+    depth: 1.0
+    normal: 0.2
+    opacity: 0.05
+    confidence: 0.5
+    temporal: 0.0
+  
+  huber_delta: 0.1
+
+loop_closure:
+  place_recognition: "dbow2"
+  frequency_hz: 2
+  gps_denial_aggressiveness: "normal"
+  validation_threshold: 0.9
+  min_icp_fitness: 0.15
+
+v2x:
+  export_format: "geojson"
+  geo_reference: "wgs84"
+  include_confidence_scores: true
+  include_uncertainty_bounds: true
+  topology_check: true
+  self_intersection_check: true
+
+hardware:
+  platform: "desktop"
+  memory_budget_gb: 16
+  use_fp16: false
+  use_tensorrt: false
+  cuda_device_id: 0
+  cuda_streams: 4
+  max_gpu_temp_celsius: 85
+  thermal_throttle_enabled: true
+
+middleware:
+  transport: "native"
+  qos_profile: "reliable_low_latency"
+  
+  watchdog:
+    enabled: true
+    timeout_sec: 5
+    auto_recovery: true
+  
+  ring_buffer:
+    size_frames: 1000
+    overflow_behavior: "drop_oldest"
+  
+  telemetry:
+    enabled: true
+    log_interval_sec: 1
+    metrics:
+      - latency
+      - memory
+      - cpu_usage
+      - gpu_usage
+
+logging:
+  level: "info"
+  file_output: true
+  log_directory: "./logs"
+  rotation_size_mb: 100
+  retention_days: 30
+
+military_robustness:
+  gps_denial_mode: false
+  gps_denied_timeout_sec: 300
+  dead_reckoning_fallback: true
+  imu_fusion_tightness: "tight"
+  accelerometer_sigma_mps2: 0.5
+  gyro_sigma_radps: 0.02
+  rain_fog_robustness: true
+  night_vision_mode: false

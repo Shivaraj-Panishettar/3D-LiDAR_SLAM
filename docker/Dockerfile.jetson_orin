@@ -1,0 +1,66 @@
+# docker/Dockerfile.jetson_orin - Production-ready container
+
+FROM nvcr.io/nvidia/l4t-base:35.4.1
+
+# Set environment
+ENV DEBIAN_FRONTEND=noninteractive
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=all
+
+# Install dependencies
+RUN apt-get update && apt-get install -y \
+    git build-essential cmake ninja-build \
+    libeigen3-dev libceres-dev libg2o-dev libpcl-dev libopencv-dev \
+    libboost-all-dev libyaml-cpp-dev \
+    ros-humble-ros-core ros-humble-geometry-msgs \
+    python3-pip python3-catkin-pkg python3-rosdep \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install SLAM dependencies from source (Jetson-optimized)
+WORKDIR /tmp/build
+
+# Build Ceres Solver (Jetson ARM64 optimized)
+RUN git clone https://github.com/ceres-solver/ceres-solver.git && \
+    cd ceres-solver && \
+    mkdir build && cd build && \
+    cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+          -DENABLE_OPENMP=ON -DENABLE_CUDA=ON \
+          -DCUDA_TOOLKIT_ROOT_DIR=/usr/local/cuda .. && \
+    make -j$(nproc) install && \
+    ldconfig
+
+# Build g2o (Jetson ARM64 optimized)
+RUN git clone https://github.com/RainerKuemmerl/g2o.git && \
+    cd g2o && \
+    mkdir build && cd build && \
+    cmake -DCMAKE_BUILD_TYPE=Release .. && \
+    make -j$(nproc) install && \
+    ldconfig
+
+# Clone and build SLAM Perception
+WORKDIR /opt/slam_perception
+COPY . .
+
+RUN mkdir build && cd build && \
+    cmake -DCMAKE_BUILD_TYPE=Release \
+          -DJETSON_ORIN=ON \
+          -DBUILD_TESTS=ON \
+          -DBUILD_BENCHMARKS=ON \
+          .. && \
+    make -j$(nproc) install
+
+# Create non-root user (security)
+RUN useradd -m -s /bin/bash slam_user && \
+    mkdir -p /data/logs /data/maps && \
+    chown -R slam_user:slam_user /data /opt/slam_perception
+
+USER slam_user
+WORKDIR /home/slam_user
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD /opt/slam_perception/bin/slam_core --health-check || exit 1
+
+# Entry point
+ENTRYPOINT ["/opt/slam_perception/bin/slam_core"]
+CMD ["--config", "/etc/slam_perception/jetson_orin_32gb.yaml"]

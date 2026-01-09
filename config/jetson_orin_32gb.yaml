@@ -1,0 +1,166 @@
+slam:
+  mode: "realtime"  # or "offline" for HD mapping
+  input_rate_hz: 10  # LiDAR frequency
+  output_rate_hz: 50  # Pose output frequency
+
+sensor:
+  lidar:
+    type: "velodyne"  # or "ouster", "livox"
+    topic: "/lidar_points"
+    beam_count: 64
+    frequency_hz: 10
+  
+  imu:
+    type: "xsens_mti630ahrs"  # Military-grade IMU
+    topic: "/imu_data"
+    frequency_hz: 200
+    
+  gnss:
+    type: "ublox_dual_freq"
+    topic: "/gnss_fix"
+    frequency_hz: 10
+    gps_denied_timeout_sec: 300  # 5 min GPS-denied tolerance
+
+preprocessing:
+  voxel_size_offline_m: 0.1
+  voxel_size_realtime_m: 0.5  # Aggressive for latency
+  
+  # Jetson-specific: aggressive filtering
+  outlier_removal:
+    enabled: true
+    radius_m: 0.2
+    min_neighbors: 5
+  
+  temporal_consistency:
+    enabled: true
+    window_frames: 3
+  
+  confidence_scoring:
+    enabled: true
+    dynamic_threshold: 0.6  # Points below 0.6 confidence treated as dynamic
+
+gaussian_map:
+  tile_size_pixels: 16  # Jetson: smaller tiles for shared memory
+  
+  # Memory constraints: Jetson 32GB total
+  max_gaussians_realtime: 50000  # ~800 MB (FP16)
+  max_gaussians_offline: 500000  # ~8 GB (FP32)
+  
+  # Adaptive density
+  densification:
+    enabled: true
+    gradient_threshold: 0.0001
+  
+  pruning:
+    opacity_threshold: 0.01
+    contribution_threshold_realtime: 0.001  # Aggressive for latency
+    contribution_threshold_offline: 0.0001
+
+optimization:
+  # Frontend (real-time)
+  frontend_optimizer: "adam"
+  learning_rate_frontend: 0.001
+  iterations_per_frame: 50  # Reduced for latency
+  
+  # Backend (offline/loop closure)
+  backend_optimizer: "gauss_newton"
+  iterations_per_loop: 100
+  
+  # Loss weighting
+  loss_weights:
+    depth: 1.0
+    normal: 0.2  # Reduced for real-time
+    opacity: 0.05
+    confidence: 0.5  # YOUR NOVEL CONTRIBUTION - emphasized for military robustness
+    temporal: 0.0  # Disabled for real-time
+  
+  # Huber loss robustification
+  huber_delta: 0.1  # m
+
+loop_closure:
+  # Real-time: lightweight place recognition
+  place_recognition: "dbow2"
+  frequency_hz: 2  # Check every 0.5 sec
+  
+  # Only after GPS denial detected (military mode)
+  gps_denial_aggressiveness: "normal"  # or "aggressive"
+  
+  # Conservative validation
+  validation_threshold: 0.9
+  min_icp_fitness: 0.15
+
+v2x:
+  export_format: "geojson"  # Standard for V2X
+  geo_reference: "wgs84"
+  
+  # Military-specific: include confidence annotations
+  include_confidence_scores: true
+  include_uncertainty_bounds: true
+  
+  # Validation
+  topology_check: true
+  self_intersection_check: true
+
+hardware:
+  platform: "jetson_orin"
+  memory_budget_gb: 18  # Conservative (32 GB available)
+  
+  # Precision settings (Jetson optimization)
+  use_fp16: true  # NVIDIA Jetson advantage
+  use_tensorrt: true  # If available
+  
+  # CUDA settings
+  cuda_device_id: 0
+  cuda_streams: 4  # For pipelining
+  
+  # Thermal management
+  max_gpu_temp_celsius: 75
+  thermal_throttle_enabled: true
+
+middleware:
+  # ROS2 communication (Jetson/military networks)
+  transport: "ros2_dds"
+  qos_profile: "reliable_low_latency"  # military specification
+  
+  # Watchdog (mission-critical uptime)
+  watchdog:
+    enabled: true
+    timeout_sec: 5
+    auto_recovery: true
+  
+  # Data integrity
+  ring_buffer:
+    size_frames: 10000  # Pre-allocated, no malloc
+    overflow_behavior: "drop_oldest"  # FIFO with bounds
+  
+  # Telemetry (for diagnostics)
+  telemetry:
+    enabled: true
+    log_interval_sec: 1
+    metrics: ["latency", "memory", "cpu_usage", "gpu_usage", "temperature"]
+
+logging:
+  level: "info"  # or "debug" for troubleshooting
+  
+  # File logging (military audit trail)
+  file_output: true
+  log_directory: "/var/log/slam_perception"
+  rotation_size_mb: 100
+  retention_days: 30
+
+military_robustness:
+  # GPS denial tolerance
+  gps_denial_mode: true
+  gps_denied_timeout_sec: 300
+  dead_reckoning_fallback: true
+  
+  # Sensor redundancy
+  imu_fusion_tightness: "tight"  # Factor graph integration
+  
+  # Jitter tolerance (military vehicles have bumpy rides)
+  accelerometer_sigma_mps2: 0.5  # Conservative estimate
+  gyro_sigma_radps: 0.02
+  
+  # Environmental challenges
+  rain_fog_robustness: true
+  night_vision_mode: false  # LiDAR works day/night

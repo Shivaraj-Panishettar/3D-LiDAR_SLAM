@@ -1,0 +1,59 @@
+# docker/docker-compose.yml - Production deployment
+
+version: '3.8'
+
+services:
+  slam_core:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.jetson_orin
+    container_name: slam_core_service
+    devices:
+      - /dev/ttyUSB0:/dev/lidar # LiDAR serial
+      - /dev/ttyUSB1:/dev/imu # IMU serial
+    volumes:
+      - ./config:/etc/slam_perception:ro
+      - ./data/logs:/data/logs
+      - ./data/maps:/data/maps
+    environment:
+      - ROS_DOMAIN_ID=1
+      - NVIDIA_VISIBLE_DEVICES=all
+      - SLAM_MODE=realtime
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "10"
+    networks:
+      - slam_network
+
+  ros2_bridge:
+    image: osrf/ros:humble
+    container_name: ros2_bridge
+    environment:
+      - ROS_DOMAIN_ID=1
+    volumes:
+      - ./data:/data
+    networks:
+      - slam_network
+    depends_on:
+      - slam_core
+
+  visualization:
+    image: osrf/ros:humble
+    container_name: rviz2_viz
+    environment:
+      - DISPLAY=${DISPLAY}
+      - ROS_DOMAIN_ID=1
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ./data:/data
+    networks:
+      - slam_network
+    depends_on:
+      - slam_core
+
+networks:
+  slam_network:
+    driver: bridge

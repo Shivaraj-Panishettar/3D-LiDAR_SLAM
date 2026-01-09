@@ -1,0 +1,146 @@
+# .github/workflows/ci-build.yml - Production CI/CD
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop, release/* ]
+  pull_request:
+    branches: [ main, develop ]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # ========================================================================
+  # CODE QUALITY CHECKS
+  # ========================================================================
+  
+  code-quality:
+    runs-on: ubuntu-latest
+    name: Code Quality Checks
+    steps:
+      - uses: actions/checkout@v3
+      
+      - name: Run clang-format
+        run: |
+          sudo apt-get install -y clang-format
+          find src -name "*.cpp" -o -name "*.hpp" | xargs clang-format -i
+          git diff --exit-code || { echo "Code formatting failed"; exit 1; }
+      
+      - name: Run clang-tidy
+        run: |
+          sudo apt-get install -y clang-tidy
+          cmake -B build -DCMAKE_CXX_CLANG_TIDY=clang-tidy
+          cmake --build build
+
+  # ========================================================================
+  # UNIT TESTS
+  # ========================================================================
+  
+  unit-tests:
+    runs-on: ubuntu-latest
+    name: Unit Tests
+    steps:
+      - uses: actions/checkout@v3
+      
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libeigen3-dev libceres-dev libg2o-dev libpcl-dev \
+            libboost-all-dev libyaml-cpp-dev cmake
+      
+      - name: Build
+        run: |
+          mkdir build && cd build
+          cmake -DCMAKE_BUILD_TYPE=Release ..
+          make -j$(nproc)
+      
+      - name: Run unit tests
+        run: |
+          cd build
+          ctest --output-on-failure
+
+  # ========================================================================
+  # BENCHMARK REGRESSION
+  # ========================================================================
+  
+  benchmarks:
+    runs-on: ubuntu-latest
+    name: Performance Benchmarks
+    steps:
+      - uses: actions/checkout@v3
+      
+      - name: Build benchmarks
+        run: |
+          mkdir build && cd build
+          cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_BENCHMARKS=ON ..
+          make -j$(nproc)
+      
+      - name: Run benchmarks
+        run: |
+          cd build
+          ./benchmarks/compare_baselines
+          ./benchmarks/offline_mapping_benchmark
+          ./benchmarks/realtime_slam_benchmark
+      
+      - name: Upload results
+        uses: actions/upload-artifact@v3
+        with:
+          name: benchmark-results
+          path: build/benchmark_results.json
+
+  # ========================================================================
+  # DOCKER BUILD (Jetson Orin)
+  # ========================================================================
+  
+  docker-build:
+    runs-on: ubuntu-latest
+    name: Docker Build (Jetson Orin)
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v3
+      
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+      
+      - name: Build Docker image
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          file: ./docker/Dockerfile.jetson_orin
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          push: false  # Don't push until tests pass
+
+  # ========================================================================
+  # INTEGRATION TESTS
+  # ========================================================================
+  
+  integration-tests:
+    needs: [unit-tests, code-quality]
+    runs-on: ubuntu-latest
+    name: Integration Tests
+    steps:
+      - uses: actions/checkout@v3
+      
+      - name: Build
+        run: |
+          mkdir build && cd build
+          cmake -DCMAKE_BUILD_TYPE=Release ..
+          make -j$(nproc)
+      
+      - name: Download KITTI dataset (minimal)
+        run: |
+          # Download first few frames only for CI speed
+          ./scripts/download_kitti_sample.sh
+      
+      - name: Run integration tests
+        run: |
+          cd build
+          ctest -L integration --output-on-failure
